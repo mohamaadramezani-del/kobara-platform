@@ -1,0 +1,53 @@
+name: Extract uploaded project ZIP
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract archive safely
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path, PurePosixPath
+          from zipfile import ZipFile
+          import shutil
+
+          archive = Path("kobara-enterprise-mvp-3.zip")
+          if not archive.is_file():
+              raise SystemExit("kobara-enterprise-mvp-3.zip not found")
+          with ZipFile(archive) as z:
+              files = [x for x in z.infolist() if not x.is_dir()]
+              if not files:
+                  raise SystemExit("ZIP contains no files")
+              parts = [PurePosixPath(x.filename).parts for x in files]
+              root = parts[0][0] if parts[0] else ""
+              strip_root = bool(root) and all(len(p) > 1 and p[0] == root for p in parts)
+              for item in files:
+                  p = PurePosixPath(item.filename)
+                  if p.is_absolute() or ".." in p.parts:
+                      raise SystemExit(f"Unsafe archive path: {item.filename}")
+                  rel = p.parts[1:] if strip_root else p.parts
+                  if not rel:
+                      continue
+                  target = Path(*rel)
+                  target.parent.mkdir(parents=True, exist_ok=True)
+                  with z.open(item) as src, target.open("wb") as dst:
+                      shutil.copyfileobj(src, dst)
+          archive.unlink()
+          print(f"Extracted {len(files)} files")
+          PY
+      - name: Commit extracted files
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if ! git diff --cached --quiet; then
+            git commit -m "Extract project files from ZIP archive"
+            git push
+          fi
